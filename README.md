@@ -127,6 +127,16 @@ inside a hidden credential directory is skipped with a warning instead of
 silently re-exposing it. Paths that do not exist are skipped with a warning;
 set `writable_defaults: false` to keep the root fully read-only.
 
+## Contributing
+
+Contribution work is sliced into claimable tasks with acceptance criteria,
+mirroring the detection bounty program in the
+[main repository](https://github.com/blitzcrieg1/agentmetry/issues/454).
+Claim a slice on the
+[contribution issue](https://github.com/blitzcrieg1/agentmetry-guard/issues/6),
+one slice per pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) for the
+gates and the invariants every change must preserve.
+
 ## Verification
 
 The smoke script uses test endpoints on ephemeral loopback ports and a
