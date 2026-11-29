@@ -175,6 +175,32 @@ with tempfile.TemporaryDirectory(prefix="agentmetry-guard-smoke-") as folder:
                     assert event["correlation_id"] == "ci-smoke"
                     assert event["outcome"] == outcome and args["connection_established"] is established
                     assert args.get("policy") == policy
+
+                # Byte counters: present on every event as non-negative ints,
+                # positive only where a tunnel actually relayed bytes, and zero
+                # for refused or failed attempts that moved nothing.
+                for command, event in by_command.items():
+                    args = event["tool"]["arguments"]
+                    for field in ("bytes_tx", "bytes_rx"):
+                        value = args[field]
+                        assert isinstance(value, int) and not isinstance(value, bool), (
+                            f"{command}: {field} must be an integer"
+                        )
+                        assert value >= 0, f"{command}: {field} must be non-negative"
+                for command in (f"GET {good}", f"CONNECT {good}"):
+                    args = by_command[command]["tool"]["arguments"]
+                    assert args["bytes_tx"] > 0, f"{command} should record egress bytes"
+                    assert args["bytes_rx"] > 0, f"{command} should record ingress bytes"
+                for command in (
+                    "CONNECT 127.0.0.2:443",
+                    "CONNECT 127.0.0.3:443",
+                    f"CONNECT {unavailable}",
+                ):
+                    args = by_command[command]["tool"]["arguments"]
+                    assert args["bytes_tx"] == 0 and args["bytes_rx"] == 0, (
+                        f"{command} relayed nothing, so both counters must be zero"
+                    )
+
                 assert "private-smoke-" not in events_path.read_text(encoding="utf-8")
         finally:
             origin.shutdown()

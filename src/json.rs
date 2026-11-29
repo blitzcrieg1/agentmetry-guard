@@ -36,6 +36,13 @@ pub struct EgressEvent<'a> {
     pub host: &'a str,
     pub port: u16,
     pub policy: Option<&'a str>, // Some("denylist"|"allowlist") when blocked
+    // Byte volume relayed over a successful tunnel, counted once the
+    // connection closes. These are sizes only, never content: they let an
+    // investigation tell a DNS-sized exchange from a bulk transfer without
+    // weakening the destination-only evidence policy. Zero for denied or
+    // errored attempts, which relay nothing.
+    pub bytes_tx: u64, // client -> destination (egress payload)
+    pub bytes_rx: u64, // destination -> client
 }
 
 impl<'a> EgressEvent<'a> {
@@ -70,6 +77,11 @@ impl<'a> EgressEvent<'a> {
             },
             self.outcome == "success"
         ));
+        // Byte counters: integers, destination-only (volume, not content).
+        s.push_str(&format!(
+            ",\"bytes_tx\":{},\"bytes_rx\":{}",
+            self.bytes_tx, self.bytes_rx
+        ));
         s.push_str("}}}");
         s
     }
@@ -96,6 +108,8 @@ mod tests {
             host: "evil.example.com",
             port: 443,
             policy: Some("denylist"),
+            bytes_tx: 0,
+            bytes_rx: 0,
         };
         let j = ev.to_json();
         assert!(j.contains("\"event_type\":\"network_egress\""));
@@ -104,8 +118,37 @@ mod tests {
         assert!(j.contains("\"port\":443"));
         assert!(j.contains("\"policy\":\"denylist\""));
         assert!(j.contains("\"connection_established\":false"));
+        // A refused attempt relays nothing: both counters are zero.
+        assert!(j.contains("\"bytes_tx\":0"));
+        assert!(j.contains("\"bytes_rx\":0"));
         assert!(!j.contains("\"path\":"));
         // Must parse as JSON: round-trip through a tiny check that braces balance.
+        assert_eq!(j.matches('{').count(), j.matches('}').count());
+    }
+
+    #[test]
+    fn byte_counters_render_as_bare_numbers_inside_arguments() {
+        let ev = EgressEvent {
+            correlation_id: "corr-1",
+            session_id: "sess-1",
+            timestamp_utc: "2026-11-28T10:00:00Z",
+            outcome: "success",
+            scheme: "https",
+            method: "CONNECT",
+            host: "example.com",
+            port: 443,
+            policy: None,
+            bytes_tx: 42,
+            bytes_rx: 1337,
+        };
+        let j = ev.to_json();
+        // Unquoted integers so the ingest schema reads them as numbers.
+        assert!(j.contains("\"bytes_tx\":42"));
+        assert!(j.contains("\"bytes_rx\":1337"));
+        assert!(!j.contains("\"bytes_tx\":\"42\""));
+        // Counters live beside connection_established, inside tool.arguments.
+        let args = j.split("\"arguments\":").nth(1).unwrap();
+        assert!(args.contains("\"bytes_tx\":42"));
         assert_eq!(j.matches('{').count(), j.matches('}').count());
     }
 }
