@@ -50,7 +50,12 @@ bodies from destination evidence. Hostnames are visible, so treat them as
 potentially sensitive operational metadata.
 
 - `success` with `tool.arguments.connection_established: true` records an
-  upstream connection. It does not establish how much data was transferred.
+  upstream connection. `tool.arguments.bytes_tx` and `tool.arguments.bytes_rx`
+  count the bytes relayed to and from the destination, so a DNS-sized exchange
+  is distinguishable from a bulk transfer. They are sizes only: no relayed byte
+  is inspected or recorded, and the destination-only policy is unchanged. The
+  success event is emitted when the connection closes, so these totals are
+  final. `denied` and `error` events relay nothing and carry `0` for both.
 - `denied` with `connection_established: false` records a proxy policy refusal.
   `tool.arguments.policy` identifies the denylist or allowlist.
 - `error` with `connection_established: false` records an unsuccessful proxy

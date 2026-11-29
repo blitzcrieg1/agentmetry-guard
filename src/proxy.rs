@@ -160,6 +160,8 @@ fn handle_connection(
         host: &host,
         port,
         policy: policy.verdict(&host),
+        bytes_tx: 0,
+        bytes_rx: 0,
     };
     if evidence.policy.is_some() {
         evidence.outcome = "denied";
@@ -208,8 +210,25 @@ fn handle_connection(
     if connect {
         client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")?;
     }
-    emitter.emit(&evidence);
-    tunnel(client, upstream)
+    // Byte totals are known only once the connection closes, so the success
+    // event is emitted here, at close, carrying the counters. `initial_bytes`
+    // were already written to the upstream above, so they count toward egress;
+    // the tunnel adds whatever each side relays after that. Only sizes are
+    // kept, never the relayed bytes themselves.
+    let initial_tx = initial_bytes.len() as u64;
+    match tunnel(client, upstream) {
+        Ok((tx, rx)) => {
+            evidence.bytes_tx = initial_tx + tx;
+            evidence.bytes_rx = rx;
+            emitter.emit(&evidence);
+            Ok(())
+        }
+        Err(error) => {
+            evidence.bytes_tx = initial_tx;
+            emitter.emit(&evidence);
+            Err(error)
+        }
+    }
 }
 
 fn split_authority(authority: &str, default_port: u16) -> (String, u16) {
@@ -253,14 +272,18 @@ fn parse_http_destination(target: &str, head_text: &str) -> (String, u16) {
     }
 }
 
-/// Relay bytes between an established upstream and its client.
-fn tunnel(client: TcpStream, mut upstream: TcpStream) -> std::io::Result<()> {
+/// Relay bytes between an established upstream and its client, returning the
+/// byte volume moved in each direction as `(tx, rx)`: `tx` is client ->
+/// upstream (egress payload), `rx` is upstream -> client. Only the counts are
+/// kept; no relayed byte is ever inspected or recorded.
+fn tunnel(client: TcpStream, mut upstream: TcpStream) -> std::io::Result<(u64, u64)> {
     client.set_read_timeout(None)?;
     let mut client_read = client.try_clone()?;
     let mut upstream_write = upstream.try_clone()?;
     let mut client_write = client;
-    let t = std::thread::spawn(move || {
+    let t = std::thread::spawn(move || -> u64 {
         let mut buf = [0u8; 16_384];
+        let mut tx: u64 = 0;
         loop {
             match client_read.read(&mut buf) {
                 Ok(0) | Err(_) => break,
@@ -268,12 +291,15 @@ fn tunnel(client: TcpStream, mut upstream: TcpStream) -> std::io::Result<()> {
                     if upstream_write.write_all(&buf[..n]).is_err() {
                         break;
                     }
+                    tx += n as u64;
                 }
             }
         }
         let _ = upstream_write.shutdown(std::net::Shutdown::Write);
+        tx
     });
     let mut buf = [0u8; 16_384];
+    let mut rx: u64 = 0;
     loop {
         match upstream.read(&mut buf) {
             Ok(0) | Err(_) => break,
@@ -281,12 +307,13 @@ fn tunnel(client: TcpStream, mut upstream: TcpStream) -> std::io::Result<()> {
                 if client_write.write_all(&buf[..n]).is_err() {
                     break;
                 }
+                rx += n as u64;
             }
         }
     }
     let _ = client_write.shutdown(std::net::Shutdown::Write);
-    let _ = t.join();
-    Ok(())
+    let tx = t.join().unwrap_or(0);
+    Ok((tx, rx))
 }
 
 #[cfg(test)]
@@ -475,6 +502,10 @@ mod tests {
         assert!(event.contains("\"outcome\":\"success\""));
         assert!(event.contains("\"connection_established\":true"));
         assert!(!event.contains("early"));
+        // "early" (in the CONNECT body) + "later" = 10 bytes toward the
+        // origin; "origin-reply" = 12 bytes back. Sizes only, never content.
+        assert!(event.contains("\"bytes_tx\":10"));
+        assert!(event.contains("\"bytes_rx\":12"));
     }
 
     #[test]
@@ -496,6 +527,9 @@ mod tests {
         assert!(event.contains("\"outcome\":\"error\""));
         assert!(event.contains("\"connection_established\":false"));
         assert!(!event.contains("\"outcome\":\"success\""));
+        // No tunnel was established, so nothing was relayed either way.
+        assert!(event.contains("\"bytes_tx\":0"));
+        assert!(event.contains("\"bytes_rx\":0"));
     }
 
     #[test]
@@ -532,6 +566,10 @@ mod tests {
         assert!(!event.contains("\"path\":"));
         assert!(!event.contains("private-path"));
         assert!(!event.contains("synthetic-test-value"));
+        // The forwarded request is egress; the 38-byte reply is ingress.
+        // Counts only: the recorded sizes never reveal the stripped path.
+        assert!(event.contains("\"bytes_rx\":38"));
+        assert!(!event.contains("\"bytes_tx\":0"));
     }
 
     #[test]

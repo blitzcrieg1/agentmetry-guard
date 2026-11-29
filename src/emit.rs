@@ -325,6 +325,8 @@ mod tests {
             host: "example.com",
             port: 443,
             policy: None,
+            bytes_tx: 11,
+            bytes_rx: 2048,
         }
     }
 
@@ -421,6 +423,9 @@ mod tests {
             .expect("ingest server saw no POST");
         assert!(delivered.contains("\"event_type\":\"network_egress\""));
         assert!(delivered.contains("\"host\":\"example.com\""));
+        // Byte counters ride along to ingest with the rest of the evidence.
+        assert!(delivered.contains("\"bytes_tx\":11"));
+        assert!(delivered.contains("\"bytes_rx\":2048"));
     }
 
     #[test]
