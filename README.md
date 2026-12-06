@@ -38,8 +38,11 @@ retry the command outside it. When neither launcher is available, Guard
 reports `env-only`. A mode label describes the requested launcher. Verify
 actual credential isolation separately before relying on it.
 
-Agentmetry can opt into wrapping configured stdio MCP servers with Guard.
-That integration applies to those configured processes. Other tool paths
+Agentmetry can opt into wrapping configured stdio MCP servers with Guard:
+set `AGENTMETRY_GUARD=1` and `agentmetry mcp-proxy` launches each server
+under `agentmetry-guard wrap`. If the binary is not on `PATH` (or in
+`AGENTMETRY_GUARD_BIN`), the server runs unwrapped and `agentmetry doctor`
+warns. That integration applies to those configured processes. Other tool paths
 still depend on how the application launches them.
 
 ## Events
@@ -71,6 +74,11 @@ carry session attribution supplied by the caller. Ingest hostnames resolve
 background worker with a bounded queue so a stalled recorder never delays a
 tunnel, and undelivered posts are retried twice before they stay file-only.
 The JSONL file is the authority.
+
+Use a loopback `http://` ingest URL. Guard has no TLS client, so an
+`https://` URL never delivers (the events stay in the file), and a
+non-loopback `http://` URL sends the API key unencrypted. Both are tracked in
+[#11](https://github.com/blitzcrieg1/agentmetry-guard/issues/11).
 
 On ingest, these observations have `action.type: network_egress` and
 `source.adapter: guard`. They are separate from `tool_called` events.
